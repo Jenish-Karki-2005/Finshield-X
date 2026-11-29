@@ -273,14 +273,6 @@ print(confusion_matrix(y_test, y_pred))
 # 11. RANDOM FOREST MODEL
 # ==========================================
 
-sample_size = 500000
-
-X_train_rf = X_train_processed[:sample_size]
-y_train_rf = y_train.iloc[:sample_size]
-
-print("\nRandom Forest training data shape:")
-print(X_train_rf.shape)
-
 rf_model = RandomForestClassifier(
     n_estimators=20,
     class_weight="balanced",
@@ -288,11 +280,10 @@ rf_model = RandomForestClassifier(
     n_jobs=-1
 )
 
-print("\nStarting Random Forest training...")
-
-rf_model.fit(X_train_rf, y_train_rf)
+rf_model.fit(X_train_processed, y_train)
 
 print("\nRandom Forest model trained successfully!")
+
 
 # ==========================================
 # 12. RANDOM FOREST PREDICTIONS
@@ -313,3 +304,29 @@ print(classification_report(y_test, rf_pred))
 
 print("\nRandom Forest Confusion Matrix:")
 print(confusion_matrix(y_test, rf_pred))
+
+# ==========================================
+# 14. MODEL COMPARISON
+# ==========================================
+
+print("\n==========================================")
+print("MODEL COMPARISON")
+print("==========================================")
+
+print("\nLogistic Regression:")
+print(
+    classification_report(
+        y_test,
+        y_pred,
+        digits=4
+    )
+)
+
+print("\nRandom Forest:")
+print(
+    classification_report(
+        y_test,
+        rf_pred,
+        digits=4
+    )
+)
