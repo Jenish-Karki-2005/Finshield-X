@@ -1,10 +1,16 @@
 import pandas as pd
 import joblib
+import os
 
 
 print("==========================================")
 print("FINSHIELD-X RISK ENGINE")
 print("==========================================")
+
+
+# ==================================================
+# LOAD XGBOOST MODEL
+# ==================================================
 
 print("\nLoading XGBoost model...")
 
@@ -14,6 +20,10 @@ xgb_model = joblib.load(
 
 print("XGBoost model loaded successfully!")
 
+
+# ==================================================
+# LOAD PREPROCESSOR
+# ==================================================
 
 print("\nLoading preprocessor...")
 
@@ -25,17 +35,90 @@ print("Preprocessor loaded successfully!")
 
 
 # ==================================================
-# EXAMPLE TRANSACTION
+# LOAD ISOLATION FOREST
+# ==================================================
+
+print("\nLoading Isolation Forest model...")
+
+iso_model = joblib.load(
+    "models/isolation_forest_model.pkl"
+)
+
+anomaly_scaler = joblib.load(
+    "models/anomaly_scaler.pkl"
+)
+
+print("Isolation Forest model loaded successfully!")
+
+# ==================================================
+# LOAD NETWORK RISK DATA
+# ==================================================
+
+print("\nLoading network risk data...")
+
+network_file = "data/network_risk_results.csv"
+
+if os.path.exists(network_file):
+
+    network_df = pd.read_csv(
+        network_file
+    )
+
+    print("Network risk data loaded successfully!")
+
+else:
+
+    network_df = pd.DataFrame()
+
+    print("Network risk data not found!")
+
+
+# ==================================================
+# LOAD A REAL TRANSACTION
+# ==================================================
+
+# ==================================================
+# LOAD TRANSACTION DATA
+# ==================================================
+
+print("\nLoading transaction data...")
+
+sample_df = pd.read_csv(
+    "data/PS_20174392719_1491204439457_log.csv",
+    nrows=500000
+)
+
+print("Transaction data loaded!")
+
+
+# ==================================================
+# FIND A FRAUDULENT TRANSACTION
+# ==================================================
+
+fraud_transaction = sample_df[
+    sample_df["isFraud"] == 1
+].iloc[0]
+
+print("\n==========================================")
+print("SELECTED FRAUDULENT TRANSACTION")
+print("==========================================")
+
+print(fraud_transaction)
+
+# ==================================================
+# CREATE FRAUD TRANSACTION
 # ==================================================
 
 transaction = {
-    "step": 100,
-    "type": "TRANSFER",
-    "amount": 50000,
-    "oldbalanceOrg": 100000,
-    "newbalanceOrig": 50000,
-    "oldbalanceDest": 20000,
-    "newbalanceDest": 70000
+    "step": fraud_transaction["step"],
+    "type": fraud_transaction["type"],
+    "amount": fraud_transaction["amount"],
+    "nameOrig": fraud_transaction["nameOrig"],
+    "nameDest": fraud_transaction["nameDest"],
+    "oldbalanceOrg": fraud_transaction["oldbalanceOrg"],
+    "newbalanceOrig": fraud_transaction["newbalanceOrig"],
+    "oldbalanceDest": fraud_transaction["oldbalanceDest"],
+    "newbalanceDest": fraud_transaction["newbalanceDest"]
 }
 
 
@@ -70,22 +153,15 @@ transaction_df["amount_to_orig_balance"] = (
     (transaction_df["oldbalanceOrg"] + 1)
 )
 
-
-# Temporary threshold for inference
-# We will later save this properly
-# as a model artifact.
-
 transaction_df["is_large_transaction"] = (
     transaction_df["amount"] > 100000
 ).astype(int)
-
 
 transaction_df["is_balance_empty_after"] = (
     (transaction_df["newbalanceOrig"] == 0)
     |
     (transaction_df["newbalanceDest"] == 0)
 ).astype(int)
-
 
 transaction_df["balance_error_orig"] = (
     transaction_df["oldbalanceOrg"]
@@ -105,7 +181,7 @@ transaction_df["balance_error_dest"] = (
 
 
 # ==================================================
-# SELECT FEATURES
+# SELECT FEATURES FOR XGBOOST
 # ==================================================
 
 selected_features = [
@@ -131,7 +207,7 @@ transaction_df = transaction_df[
 
 
 # ==================================================
-# APPLY PREPROCESSING
+# XGBOOST PREPROCESSING
 # ==================================================
 
 transaction_processed = (
@@ -151,7 +227,6 @@ fraud_probability = (
     )[0][1]
 )
 
-
 print("\n==========================================")
 print("XGBOOST FRAUD PREDICTION")
 print("==========================================")
@@ -170,18 +245,97 @@ print(
 
 
 # ==================================================
-# DEMO ANOMALY + NETWORK VALUES
+# ISOLATION FOREST ANOMALY SCORE
 # ==================================================
 
-# These are temporary values.
-# We will replace them with
-# Isolation Forest and Graph Analysis
-# outputs next.
+anomaly_features = [
+    "amount",
+    "oldbalanceOrg",
+    "newbalanceOrig",
+    "oldbalanceDest",
+    "newbalanceDest"
+]
 
-anomaly_score = 0.75
+anomaly_data = transaction_df[
+    anomaly_features
+]
 
-network_risk = 0.65
+anomaly_scaled = anomaly_scaler.transform(
+    anomaly_data
+)
 
+anomaly_score = -iso_model.score_samples(
+    anomaly_scaled
+)[0]
+
+print("\n==========================================")
+print("ISOLATION FOREST")
+print("==========================================")
+
+print("\nAnomaly Score:")
+
+print(
+    round(
+        anomaly_score,
+        4
+    )
+)
+
+
+# ==================================================
+# NETWORK RISK
+# ==================================================
+
+# Temporary value.
+# This will be replaced with the
+# real graph/network risk next.
+
+# ==================================================
+# NETWORK RISK
+# ==================================================
+
+network_risk = 0.0
+
+if not network_df.empty:
+
+    sender = transaction["nameOrig"]
+
+    matching_account = network_df[
+        network_df["account"] == sender
+    ]
+
+    if not matching_account.empty:
+
+        raw_network_risk = (
+            matching_account[
+                "network_risk_signal"
+            ].iloc[0]
+        )
+
+        max_network_risk = (
+            network_df[
+                "network_risk_signal"
+            ].max()
+        )
+
+        if max_network_risk > 0:
+
+            network_risk = (
+                raw_network_risk
+                /
+                max_network_risk
+            )
+
+        else:
+
+            network_risk = 0.0
+
+print("\n==========================================")
+print("NETWORK RISK")
+print("==========================================")
+
+print("\nNetwork Risk:")
+print(round(network_risk, 4))
 
 # ==================================================
 # ADAPTIVE RISK SCORE
@@ -231,7 +385,7 @@ else:
 
 
 # ==================================================
-# FINAL RESULT
+# FINAL RISK ASSESSMENT
 # ==================================================
 
 print("\n==========================================")
@@ -239,6 +393,7 @@ print("FINSHIELD-X RISK ASSESSMENT")
 print("==========================================")
 
 print("\nFraud Probability:")
+
 print(
     round(
         fraud_probability,
@@ -247,16 +402,22 @@ print(
 )
 
 print("\nAnomaly Score:")
+
 print(
-    anomaly_score
+    round(
+        anomaly_score,
+        4
+    )
 )
 
 print("\nNetwork Risk:")
+
 print(
     network_risk
 )
 
 print("\nFinal Risk Score:")
+
 print(
     round(
         final_score,
@@ -265,14 +426,17 @@ print(
 )
 
 print("\nRisk Level:")
+
 print(
     risk_level
 )
 
 print("\nDecision:")
+
 print(
     decision
 )
+
 
 print("\n==========================================")
 print("RISK ENGINE COMPLETE")
