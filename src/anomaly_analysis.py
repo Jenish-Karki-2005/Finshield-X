@@ -3,6 +3,7 @@ import numpy as np
 
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
+import joblib
 
 
 # ==========================================================
@@ -68,6 +69,17 @@ iso_model = IsolationForest(
 print("\nTraining Isolation Forest...")
 
 iso_model.fit(X_scaled)
+joblib.dump(
+    iso_model,
+    "models/isolation_forest_model.pkl"
+)
+
+joblib.dump(
+    scaler,
+    "models/anomaly_scaler.pkl"
+)
+
+print("\nIsolation Forest model saved successfully!")
 
 print("Isolation Forest trained successfully!")
 

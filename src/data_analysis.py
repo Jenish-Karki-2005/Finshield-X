@@ -1,39 +1,36 @@
 import pandas as pd
+import numpy as np
+import joblib
 
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.compose import ColumnTransformer
-
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
-from xgboost import XGBClassifier
-
 from sklearn.metrics import (
     classification_report,
-    confusion_matrix
+    confusion_matrix,
+    accuracy_score
 )
 
+from xgboost import XGBClassifier
 
-# ==========================================
-# 1. LOAD DATASET
-# ==========================================
+
+print("==========================================")
+print("FINSHIELD-X DATA ANALYSIS")
+print("==========================================")
+
+print("\nLoading dataset...")
 
 df = pd.read_csv(
     "data/PS_20174392719_1491204439457_log.csv"
 )
 
-print("Dataset shape:", df.shape)
-
-print("\nColumns:")
-print(df.columns.tolist())
+print("\nDataset shape:")
+print(df.shape)
 
 print("\nFirst 5 rows:")
 print(df.head())
-
-
-# ==========================================
-# 2. DATA ANALYSIS
-# ==========================================
 
 print("\nMissing values:")
 print(df.isnull().sum())
@@ -49,94 +46,63 @@ print(
     df["isFraud"].value_counts(normalize=True) * 100
 )
 
-print("\nData types:")
-print(df.dtypes)
-
 print("\nTransaction types:")
 print(df["type"].value_counts())
 
-print("\nFraud count by transaction type:")
-print(
-    pd.crosstab(
-        df["type"],
-        df["isFraud"]
-    )
-)
-
 print("\nFraud percentage by transaction type:")
-print(
-    pd.crosstab(
-        df["type"],
-        df["isFraud"],
-        normalize="index"
-    ) * 100
+
+fraud_by_type = (
+    df.groupby("type")["isFraud"]
+    .mean()
+    * 100
 )
 
+print(fraud_by_type)
 
-# ==========================================
-# 3. FEATURE ENGINEERING
-# ==========================================
 
-# Sender balance change
+# ==================================================
+# FEATURE ENGINEERING
+# ==================================================
+
+print("\n==========================================")
+print("FEATURE ENGINEERING")
+print("==========================================")
+
 df["orig_balance_change"] = (
     df["oldbalanceOrg"]
     - df["newbalanceOrig"]
 )
 
-# Receiver balance change
 df["dest_balance_change"] = (
     df["newbalanceDest"]
     - df["oldbalanceDest"]
 )
 
-# Transaction amount compared to
-# sender's previous balance
 df["amount_to_orig_balance"] = (
     df["amount"]
-    / (df["oldbalanceOrg"] + 1)
+    /
+    (df["oldbalanceOrg"] + 1)
 )
 
-print("\nNew engineered features:")
+# Calculate threshold from training dataset
+large_transaction_threshold = df["amount"].quantile(0.95)
 
-print(
-    df[
-        [
-            "amount",
-            "oldbalanceOrg",
-            "newbalanceOrig",
-            "orig_balance_change",
-            "dest_balance_change",
-            "amount_to_orig_balance"
-        ]
-    ].head()
-)
-
-
-# Large transaction flag
 df["is_large_transaction"] = (
-    df["amount"]
-    > df["amount"].quantile(0.95)
+    df["amount"] > large_transaction_threshold
 ).astype(int)
 
-
-# Check whether sender or receiver
-# balance becomes zero
 df["is_balance_empty_after"] = (
     (df["newbalanceOrig"] == 0)
     |
     (df["newbalanceDest"] == 0)
 ).astype(int)
 
-
-# Sender balance consistency
 df["balance_error_orig"] = (
     df["oldbalanceOrg"]
     - df["amount"]
     - df["newbalanceOrig"]
 )
 
-
-# Receiver balance consistency
 df["balance_error_dest"] = (
     df["oldbalanceDest"]
     + df["amount"]
@@ -144,24 +110,9 @@ df["balance_error_dest"] = (
 )
 
 
-print("\nAdditional engineered features:")
-
-print(
-    df[
-        [
-            "amount",
-            "is_large_transaction",
-            "is_balance_empty_after",
-            "balance_error_orig",
-            "balance_error_dest"
-        ]
-    ].head()
-)
-
-
-# ==========================================
-# 4. FEATURE SELECTION
-# ==========================================
+# ==================================================
+# FEATURE SELECTION
+# ==================================================
 
 selected_features = [
     "step",
@@ -181,19 +132,16 @@ selected_features = [
 ]
 
 X = df[selected_features]
-
 y = df["isFraud"]
 
-print("\nSelected features:")
-print(X.columns.tolist())
 
-print("\nX shape:", X.shape)
-print("y shape:", y.shape)
+# ==================================================
+# TRAIN TEST SPLIT
+# ==================================================
 
-
-# ==========================================
-# 5. TRAIN TEST SPLIT
-# ==========================================
+print("\n==========================================")
+print("TRAIN TEST SPLIT")
+print("==========================================")
 
 X_train, X_test, y_train, y_test = train_test_split(
     X,
@@ -203,26 +151,16 @@ X_train, X_test, y_train, y_test = train_test_split(
     stratify=y
 )
 
-print("\nTraining data shape:")
+print("\nTraining samples:")
 print(X_train.shape)
 
-print("\nTesting data shape:")
+print("\nTesting samples:")
 print(X_test.shape)
 
-print("\nTraining target distribution:")
-print(
-    y_train.value_counts(normalize=True) * 100
-)
 
-print("\nTesting target distribution:")
-print(
-    y_test.value_counts(normalize=True) * 100
-)
-
-
-# ==========================================
-# 6. FEATURE PREPROCESSING
-# ==========================================
+# ==================================================
+# PREPROCESSING
+# ==================================================
 
 numerical_features = [
     "step",
@@ -242,207 +180,109 @@ numerical_features = [
 
 preprocessor = ColumnTransformer(
     transformers=[
-
         (
             "type_encoder",
-            OneHotEncoder(
-                handle_unknown="ignore"
-            ),
+            OneHotEncoder(handle_unknown="ignore"),
             ["type"]
         ),
-
         (
             "scaler",
             StandardScaler(),
             numerical_features
         )
     ],
-
     sparse_threshold=1.0
 )
 
+print("\nProcessing training data...")
 
-# Learn preprocessing only from training data
-X_train_processed = (
-    preprocessor.fit_transform(X_train)
+X_train_processed = preprocessor.fit_transform(
+    X_train
 )
 
-# Apply the same preprocessing to test data
-X_test_processed = (
-    preprocessor.transform(X_test)
+print("\nProcessing test data...")
+
+X_test_processed = preprocessor.transform(
+    X_test
 )
 
+print("\nProcessed training shape:")
+print(X_train_processed.shape)
 
-# ==========================================
-# 7. PREPROCESSING CHECK
-# ==========================================
+print("\nProcessed testing shape:")
+print(X_test_processed.shape)
 
-print(
-    "\nProcessed training shape:",
-    X_train_processed.shape
+
+# ==================================================
+# SAVE PREPROCESSOR
+# ==================================================
+
+joblib.dump(
+    preprocessor,
+    "models/preprocessor.pkl"
 )
 
-print(
-    "Processed testing shape:",
-    X_test_processed.shape
-)
-
-print(
-    "\nData preprocessing completed successfully!"
-)
+print("\nPreprocessor saved successfully!")
 
 
-# ==========================================
-# 8. LOGISTIC REGRESSION
-# ==========================================
+# ==================================================
+# LOGISTIC REGRESSION
+# ==================================================
 
-model = LogisticRegression(
+print("\n==========================================")
+print("LOGISTIC REGRESSION")
+print("==========================================")
+
+logistic_model = LogisticRegression(
     class_weight="balanced",
     max_iter=1000
 )
 
-print(
-    "\nStarting Logistic Regression training..."
-)
+print("\nTraining Logistic Regression...")
 
-model.fit(
+logistic_model.fit(
     X_train_processed,
     y_train
 )
 
-print(
-    "\nLogistic Regression model "
-    "trained successfully!"
-)
-
-
-# ==========================================
-# 9. LOGISTIC REGRESSION PREDICTIONS
-# ==========================================
-
-y_pred = model.predict(
+logistic_pred = logistic_model.predict(
     X_test_processed
 )
 
+print("\nLogistic Regression Accuracy:")
 print(
-    "\nFirst 20 Logistic Regression predictions:"
+    accuracy_score(
+        y_test,
+        logistic_pred
+    )
 )
 
-print(
-    y_pred[:20]
-)
-
-
-# ==========================================
-# 10. LOGISTIC REGRESSION EVALUATION
-# ==========================================
-
-print(
-    "\n=========================================="
-)
-
-print(
-    "LOGISTIC REGRESSION EVALUATION"
-)
-
-print(
-    "=========================================="
-)
-
-print(
-    "\nClassification Report:"
-)
+print("\nLogistic Regression Classification Report:")
 
 print(
     classification_report(
         y_test,
-        y_pred
+        logistic_pred
     )
 )
 
-print(
-    "\nConfusion Matrix:"
-)
+print("\nLogistic Regression Confusion Matrix:")
 
 print(
     confusion_matrix(
         y_test,
-        y_pred
+        logistic_pred
     )
 )
 
 
-# ==========================================
-# 11. RANDOM FOREST TRAINING DATA
-# ==========================================
+# ==================================================
+# RANDOM FOREST
+# ==================================================
 
-# The complete training dataset contains
-# more than 5 million rows.
-#
-# Random Forest is computationally expensive,
-# so we currently use 500,000 rows.
-
-sample_size = 500000
-
-X_train_rf = (
-    X_train_processed[:sample_size]
-)
-
-y_train_rf = (
-    y_train.iloc[:sample_size]
-)
-
-print(
-    "\n=========================================="
-)
-
-print(
-    "RANDOM FOREST TRAINING DATA"
-)
-
-print(
-    "=========================================="
-)
-
-print(
-    "\nRandom Forest training data shape:"
-)
-
-print(
-    X_train_rf.shape
-)
-
-
-# ==========================================
-# 12. RANDOM FOREST SAMPLE DISTRIBUTION
-# ==========================================
-
-print(
-    "\nRandom Forest sample target distribution:"
-)
-
-print(
-    y_train_rf.value_counts()
-)
-
-print(
-    "\nRandom Forest sample target percentage:"
-)
-
-print(
-    y_train_rf.value_counts(
-        normalize=True
-    ) * 100
-)
-
-
-# ==========================================
-# 13. RANDOM FOREST MODEL
-# ==========================================
-
-# We changed n_estimators from 100 to 20
-# because 100 trees was taking too long
-# on our large dataset.
+print("\n==========================================")
+print("RANDOM FOREST")
+print("==========================================")
 
 rf_model = RandomForestClassifier(
     n_estimators=20,
@@ -451,57 +291,34 @@ rf_model = RandomForestClassifier(
     n_jobs=-1
 )
 
-print(
-    "\nStarting Random Forest training..."
-)
+sample_size = 500000
+
+print("\nUsing Random Forest training sample:")
+print(sample_size)
+
+X_train_rf = X_train_processed[:sample_size]
+y_train_rf = y_train.iloc[:sample_size]
+
+print("\nTraining Random Forest...")
 
 rf_model.fit(
     X_train_rf,
     y_train_rf
 )
 
-print(
-    "\nRandom Forest model "
-    "trained successfully!"
-)
-
-
-# ==========================================
-# 14. RANDOM FOREST PREDICTIONS
-# ==========================================
-
 rf_pred = rf_model.predict(
     X_test_processed
 )
 
+print("\nRandom Forest Accuracy:")
 print(
-    "\nFirst 20 Random Forest predictions:"
+    accuracy_score(
+        y_test,
+        rf_pred
+    )
 )
 
-print(
-    rf_pred[:20]
-)
-
-
-# ==========================================
-# 15. RANDOM FOREST EVALUATION
-# ==========================================
-
-print(
-    "\n=========================================="
-)
-
-print(
-    "RANDOM FOREST EVALUATION"
-)
-
-print(
-    "=========================================="
-)
-
-print(
-    "\nClassification Report:"
-)
+print("\nRandom Forest Classification Report:")
 
 print(
     classification_report(
@@ -510,9 +327,7 @@ print(
     )
 )
 
-print(
-    "\nConfusion Matrix:"
-)
+print("\nRandom Forest Confusion Matrix:")
 
 print(
     confusion_matrix(
@@ -522,52 +337,12 @@ print(
 )
 
 
-# ==========================================
-# 16. MODEL COMPARISON
-# ==========================================
-
-print(
-    "\n=========================================="
-)
-
-print(
-    "MODEL COMPARISON"
-)
-
-print(
-    "=========================================="
-)
-
-print(
-    "\nLogistic Regression:"
-)
-
-print(
-    classification_report(
-        y_test,
-        y_pred,
-        digits=4
-    )
-)
-
-print(
-    "\nRandom Forest:"
-)
-
-print(
-    classification_report(
-        y_test,
-        rf_pred,
-        digits=4
-    )
-)
-
-# ==========================================================
+# ==================================================
 # XGBOOST
-# ==========================================================
+# ==================================================
 
 print("\n==========================================")
-print("XGBOOST TRAINING")
+print("XGBOOST")
 print("==========================================")
 
 xgb_model = XGBClassifier(
@@ -581,34 +356,97 @@ xgb_model = XGBClassifier(
     eval_metric="logloss"
 )
 
-print("\nStarting XGBoost training...")
+print("\nTraining XGBoost...")
 
 xgb_model.fit(
     X_train_rf,
     y_train_rf
 )
 
-print("\nXGBoost model trained successfully!")
+print("\nXGBoost trained successfully!")
 
-# ==========================================================
+
+# ==================================================
+# SAVE XGBOOST MODEL
+# ==================================================
+
+joblib.dump(
+    xgb_model,
+    "models/xgboost_fraud_model.pkl"
+)
+
+print("\nXGBoost model saved successfully!")
+
+
+# ==================================================
 # XGBOOST PREDICTION
-# ==========================================================
+# ==================================================
 
-xgb_pred = xgb_model.predict(X_test_processed)
+xgb_pred = xgb_model.predict(
+    X_test_processed
+)
 
-print("\nFirst 20 XGBoost predictions:")
-print(xgb_pred[:20])
+print("\nXGBoost Accuracy:")
 
-# ==========================================================
-# XGBOOST EVALUATION
-# ==========================================================
+print(
+    accuracy_score(
+        y_test,
+        xgb_pred
+    )
+)
+
+print("\nXGBoost Classification Report:")
+
+print(
+    classification_report(
+        y_test,
+        xgb_pred
+    )
+)
+
+print("\nXGBoost Confusion Matrix:")
+
+print(
+    confusion_matrix(
+        y_test,
+        xgb_pred
+    )
+)
+
+
+# ==================================================
+# MODEL COMPARISON
+# ==================================================
 
 print("\n==========================================")
-print("XGBOOST EVALUATION")
+print("MODEL COMPARISON")
 print("==========================================")
 
-print("\nClassification Report:")
-print(classification_report(y_test, xgb_pred))
+print("\nLogistic Regression Accuracy:")
+print(
+    accuracy_score(
+        y_test,
+        logistic_pred
+    )
+)
 
-print("\nConfusion Matrix:")
-print(confusion_matrix(y_test, xgb_pred))
+print("\nRandom Forest Accuracy:")
+print(
+    accuracy_score(
+        y_test,
+        rf_pred
+    )
+)
+
+print("\nXGBoost Accuracy:")
+print(
+    accuracy_score(
+        y_test,
+        xgb_pred
+    )
+
+)
+
+print("\n==========================================")
+print("DATA ANALYSIS COMPLETE")
+print("==========================================")
