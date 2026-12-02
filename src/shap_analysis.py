@@ -220,3 +220,41 @@ for feature, value in zip(
 print("\n==========================================")
 print("SHAP ANALYSIS COMPLETE")
 print("==========================================")
+
+# ==================================================
+# SHAP FEATURE IMPORTANCE
+# ==================================================
+
+shap_df = pd.DataFrame({
+    "feature": feature_names,
+    "shap_value": shap_values[0]
+})
+
+# Calculate absolute contribution
+shap_df["absolute_impact"] = (
+    shap_df["shap_value"].abs()
+)
+
+# Sort by strongest impact
+shap_df = shap_df.sort_values(
+    by="absolute_impact",
+    ascending=False
+)
+
+print("\n==========================================")
+print("TOP SHAP FEATURES")
+print("==========================================")
+
+for _, row in shap_df.head(10).iterrows():
+
+    direction = (
+        "INCREASED fraud risk"
+        if row["shap_value"] > 0
+        else "DECREASED fraud risk"
+    )
+
+    print(
+        f"{row['feature']} -> "
+        f"{row['shap_value']:.6f} "
+        f"({direction})"
+    )
